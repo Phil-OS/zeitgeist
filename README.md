@@ -11,4 +11,4 @@ Think of it as a sneaky way to basically ignore the host based firewall of the m
 Content tbd
 
 ## Building the project
-Use Helper scripts in /build to compile the project using docker. Im a lazy bum who doesnt want to maintain a dev machine, 
+Use Helper scripts in /build to compile the project using docker. Im a lazy bum who doesnt want to maintain a dev machine, and this was the most convenient way to do that 
