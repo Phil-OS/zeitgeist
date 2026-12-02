@@ -281,6 +281,7 @@ void execute(std::string_view command)
     if (command.empty()) return;
     // Take in string input and execute using powershell function.
     std::string result = RunPowerShell(std::string(command));
+    ClosePowerShell();
     return;
 }
 
