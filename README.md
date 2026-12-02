@@ -1,5 +1,14 @@
 # Zeitgeist
-Zeitgeist is a testing tool used to demonstrate POC of SPA authentication. It is for all intents and purposes, an advanced port knocker. 
-This project is for internal security testing ONLY and should not be publically distributed. Its use is limited to authorized airgapped systems
+Sneaky little listener that ignores firewall rules.
 
-This project is an attempt at building out Defense-in-Depth, enabling only authorized users to access requested ports.
+### Features
+Uses WFP to open ports to your IP without disclosing that information to anyone checking firewall rules!
+
+Also has a normal exec type function for one shot pwsh commands, if you hate opsec.
+
+Think of it as a sneaky way to basically ignore the host based firewall of the machine its on... Getting a shell on said machine is up to you at that point.
+### Pairing
+Content tbd
+
+## Building the project
+Use Helper scripts in /build to compile the project using docker. Im a lazy bum who doesnt want to maintain a dev machine, and this was the most convenient way to do that 
