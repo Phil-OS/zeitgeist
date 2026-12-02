@@ -1,0 +1,4 @@
+*
+!Dockerfile
+!install-build-tools.ps1
+!build-release.ps1

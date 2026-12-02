@@ -1,6 +1,9 @@
+# How to use
+Running the binary with no flags drops you into a shell. Run "help" to see all avalible commands. (TODO- Document anything here myself)
+
 # Install the Linux helper
 
-The helper is a command-line program. Run it as the Linux user who owns the listener credentials. It needs a compatible Linux binary and a writable configuration directory. BoringSSL’s crypto library is linked into the executable.
+The helper is a command-line program.
 
 ## Install for one user
 
@@ -13,7 +16,6 @@ install -m 0755 ./zeitgeist-knock "$HOME/.local/bin/zeitgeist-knock"
 "$HOME/.local/bin/zeitgeist-knock" list
 ```
 
-On a fresh account, `list` prints an inventory with no entries. Add `$HOME/.local/bin` to `PATH` to use the shorter `zeitgeist-knock` commands in the usage guide. Replacing the executable at this path preserves the user’s existing credentials. [Request a firewall grant](usage.md#request-a-firewall-grant)
 
 ## Locate and protect credentials
 

@@ -1,6 +1,8 @@
 # Using Zeitgeist
 
 The Windows listener accepts authenticated firewall requests from a paired Linux helper on IPv4 UDP port 41001. The helper needs a return path for the listener’s UDP replies. Each grant opens a protected port temporarily for the source address the listener sees. The application on that port still handles its own authentication. [Windows listener](windows-service.md) · [Linux helper](linux-helper.md)
+(TODO- Have listening port change on runtime)
+
 
 ## Enrollment and privileges
 
@@ -9,6 +11,8 @@ Pairing uses an eight-digit code from a local Windows administrator. The helper 
 A generated code expires after two minutes. A code supplied by the administrator on standard input stays active for the life of that listener process. Both allow up to five attempts. Successful enrollment consumes the code, and requesting another code replaces the previous one.
 
 **Treat each enrolled helper key as an administrative credential.** If an authenticated grant includes optional command text, the listener passes it to PowerShell with the privileges of the elevated console account or the LocalSystem service. The text is visible on the network. The listener discards PowerShell output and errors. The helper’s receipt reports only whether the firewall grant was accepted.
+
+(TODO- Have a setting to launch listener in unauthenticated mode, which allows anyone to send commands)
 
 ## Request a firewall grant
 
