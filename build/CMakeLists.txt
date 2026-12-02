@@ -13,14 +13,48 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(ZEITGEIST_HARDEN
     "Apply Layer 1 information-removal hardening to all configurations" ON)
 
-if(POLICY CMP0141)
-    cmake_policy(SET CMP0141 NEW)
-    # "" = no /Zi, no /ZI, no /DEBUG, no PDB -- in any configuration.
-    set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "")
-endif()
-
 # source/ and helper/ sit one level above this CMakeLists.txt.
 get_filename_component(_zg_root "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+
+if(MSVC AND ZEITGEIST_HARDEN)
+    set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "")
+
+    # Older CMake versions and existing caches store debug switches directly
+    # in the language flags. Keep the cached values for builds with hardening off.
+    set(_zg_flag_variables CMAKE_C_FLAGS CMAKE_CXX_FLAGS)
+    foreach(_zg_config IN LISTS CMAKE_CONFIGURATION_TYPES)
+        string(TOUPPER "${_zg_config}" _zg_config_upper)
+        list(APPEND _zg_flag_variables CMAKE_C_FLAGS_${_zg_config_upper} CMAKE_CXX_FLAGS_${_zg_config_upper})
+    endforeach()
+    foreach(_zg_flags IN LISTS _zg_flag_variables)
+        # Protect characters that would alter CMake's list of parsed arguments.
+        string(SHA256 _zg_marker "${${_zg_flags}}")
+        string(REPLACE ";" "${_zg_marker}S" _zg_flag_string "${${_zg_flags}}")
+        string(REPLACE "[" "${_zg_marker}L" _zg_flag_string "${_zg_flag_string}")
+        string(REPLACE "]" "${_zg_marker}R" _zg_flag_string "${_zg_flag_string}")
+        separate_arguments(_zg_options WINDOWS_COMMAND "${_zg_flag_string}")
+        string(REPLACE "\\;" "${_zg_marker}B;" _zg_options "${_zg_options}")
+        set(_zg_filtered_flags "")
+        foreach(_zg_option IN LISTS _zg_options)
+            if(_zg_option MATCHES "^[-/]Z[iI7d]$")
+                continue()
+            endif()
+            string(REPLACE "${_zg_marker}S" ";" _zg_option "${_zg_option}")
+            string(REPLACE "${_zg_marker}L" "[" _zg_option "${_zg_option}")
+            string(REPLACE "${_zg_marker}R" "]" _zg_option "${_zg_option}")
+            string(REPLACE "${_zg_marker}B" "\\" _zg_option "${_zg_option}")
+            # Double backslashes before embedded quotes and the closing quote.
+            string(REGEX REPLACE [[(\\*)"]] [[\1\1\\"]] _zg_option "${_zg_option}")
+            string(REGEX REPLACE [[(\\+)$]] [[\1\1]] _zg_option "${_zg_option}")
+            string(APPEND _zg_filtered_flags " \"${_zg_option}\"")
+        endforeach()
+        string(STRIP "${_zg_filtered_flags}" ${_zg_flags})
+    endforeach()
+
+    cmake_path(NATIVE_PATH _zg_root NORMALIZE _zg_native_root)
+    cmake_path(NATIVE_PATH CMAKE_SOURCE_DIR NORMALIZE _zg_native_source)
+    cmake_path(NATIVE_PATH CMAKE_BINARY_DIR NORMALIZE _zg_native_binary)
+endif()
 
 # mode = NATIVE  : pure native code; /GL and /LTCG permitted
 #        MANAGED : /clr or feeds a /clr link; /GL and /LTCG forbidden
@@ -42,12 +76,13 @@ function(zeitgeist_harden target mode)
             /Oi                  # intrinsic functions
             /Ot)                 # favour fast code (not fast size)
         if(MSVC_VERSION GREATER_EQUAL 1929)
-            # /pathmap rewrites absolute paths out of __FILE__, RTTI names,
-            # any residual debug records, and PDB name strings.
+            # MSVC requires deterministic compilation and native separators
+            # to remap paths. List nested directories before the root.
             list(APPEND _compile
-                "/pathmap:${_zg_root}=/src"
-                "/pathmap:${CMAKE_SOURCE_DIR}=/src/zeitgeist"
-                "/pathmap:${CMAKE_BINARY_DIR}=/build")
+                /experimental:deterministic
+                "/pathmap:${_zg_native_binary}=/build"
+                "/pathmap:${_zg_native_source}=/src/zeitgeist"
+                "/pathmap:${_zg_native_root}=/src")
         endif()
         if(mode STREQUAL "NATIVE")
             list(APPEND _compile /GL)
@@ -57,6 +92,7 @@ function(zeitgeist_harden target mode)
         # --- link (all configs) -----------------------------------------
         set(_link
             /Brepro
+            /DEBUG:NONE          # disable the linker PDB even in debug configurations
             /INCREMENTAL:NO      # required for /OPT:REF and /OPT:ICF to take effect
             /OPT:REF             # remove unreferenced functions/data
             /OPT:ICF)            # fold identical COMDATs (duplicate symbol names disappear)
