@@ -4,6 +4,84 @@ project(zeitgeist LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+# NOTE (mixed-mode): zeitgeist-spa is a /clr assembly. Its managed metadata
+# stream (#~: type names, method names, signatures for PowerShellBridge) is
+# NOT removable by any of this. If that bridge contains sensitive logic,
+# move it into a native TU -- no flag here will hide it.
+
+option(ZEITGEIST_HARDEN
+    "Apply Layer 1 information-removal hardening to all configurations" ON)
+
+if(POLICY CMP0141)
+    cmake_policy(SET CMP0141 NEW)
+    # "" = no /Zi, no /ZI, no /DEBUG, no PDB -- in any configuration.
+    set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "")
+endif()
+
+# source/ and helper/ sit one level above this CMakeLists.txt.
+get_filename_component(_zg_root "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+
+# mode = NATIVE  : pure native code; /GL and /LTCG permitted
+#        MANAGED : /clr or feeds a /clr link; /GL and /LTCG forbidden
+#
+# On this project, every Windows target transitively feeds zeitgeist-spa (/clr),
+# so every Windows target must be MANAGED. /GL objects require /LTCG at link
+# time, and /LTCG is incompatible with /clr -- mixing them fails the link.
+function(zeitgeist_harden target mode)
+    if(NOT ZEITGEIST_HARDEN)
+        return()
+    endif()
+
+    if(MSVC)
+        # --- compile (all configs) --------------------------------------
+        set(_compile
+            /Brepro              # deterministic build: no timestamps, no tool version in Rich header
+            /Gw                  # global data optimisation
+            /Gy                  # function-level linking -> enables /OPT:ICF
+            /Oi                  # intrinsic functions
+            /Ot)                 # favour fast code (not fast size)
+        if(MSVC_VERSION GREATER_EQUAL 1929)
+            # /pathmap rewrites absolute paths out of __FILE__, RTTI names,
+            # any residual debug records, and PDB name strings.
+            list(APPEND _compile
+                "/pathmap:${_zg_root}=/src"
+                "/pathmap:${CMAKE_SOURCE_DIR}=/src/zeitgeist"
+                "/pathmap:${CMAKE_BINARY_DIR}=/build")
+        endif()
+        if(mode STREQUAL "NATIVE")
+            list(APPEND _compile /GL)
+        endif()
+        target_compile_options(${target} PRIVATE ${_compile})
+
+        # --- link (all configs) -----------------------------------------
+        set(_link
+            /Brepro
+            /INCREMENTAL:NO      # required for /OPT:REF and /OPT:ICF to take effect
+            /OPT:REF             # remove unreferenced functions/data
+            /OPT:ICF)            # fold identical COMDATs (duplicate symbol names disappear)
+        if(mode STREQUAL "NATIVE")
+            list(APPEND _link /LTCG)
+        endif()
+        target_link_options(${target} PRIVATE ${_link})
+
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${target} PRIVATE
+            -fvisibility=hidden
+            $<$<COMPILE_LANGUAGE:CXX>:-fvisibility-inlines-hidden>
+            -ffunction-sections
+            -fdata-sections
+            "-ffile-prefix-map=${_zg_root}=/src"
+            "-ffile-prefix-map=${CMAKE_BINARY_DIR}=/build"
+            -fno-ident)          # drop GCC version string
+        target_link_options(${target} PRIVATE
+            -s                                   # strip all symbol tables
+            -Wl,--discard-all                    # belt-and-braces with -s
+            -Wl,--gc-sections                    # remove dead sections
+            -Wl,--build-id=none)                 # no build-id digest
+    endif()
+endfunction()
+
 include(FetchContent)
 if(POLICY CMP0135)
     cmake_policy(SET CMP0135 NEW)
@@ -11,6 +89,14 @@ endif()
 
 set(source "${CMAKE_CURRENT_SOURCE_DIR}/../source")
 set(helper "${CMAKE_CURRENT_SOURCE_DIR}/../helper")
+
+# On Windows every target ends up in the /clr exe -> MANAGED.
+# Elsewhere only zeitgeist-knock exists -> NATIVE.
+if(WIN32)
+    set(_zg_mode MANAGED)
+else()
+    set(_zg_mode NATIVE)
+endif()
 
 if(WIN32)
     if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" OR NOT CMAKE_GENERATOR MATCHES "^Visual Studio "
@@ -61,11 +147,13 @@ add_library(spa_auth STATIC "${source}/auth.cpp")
 target_include_directories(spa_auth PUBLIC "${source}")
 target_link_libraries(spa_auth PRIVATE crypto)
 zeitgeist_warnings(spa_auth)
+zeitgeist_harden(spa_auth ${_zg_mode})
 
 if(NOT WIN32)
     add_executable(zeitgeist-knock "${helper}/knock.cpp")
     target_link_libraries(zeitgeist-knock PRIVATE spa_auth crypto)
     zeitgeist_warnings(zeitgeist-knock)
+    zeitgeist_harden(zeitgeist-knock NATIVE)
 endif()
 
 if(WIN32)
@@ -73,6 +161,7 @@ if(WIN32)
     target_include_directories(spa_protocol PUBLIC "${source}")
     target_link_libraries(spa_protocol PRIVATE bcrypt)
     zeitgeist_warnings(spa_protocol)
+    zeitgeist_harden(spa_protocol ${_zg_mode})
 
     FetchContent_Declare(sqlite
         URL https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip
@@ -87,9 +176,12 @@ if(WIN32)
     add_library(spa_state STATIC "${source}/state.cpp")
     target_link_libraries(spa_state PUBLIC spa_protocol PRIVATE spa_sqlite)
     zeitgeist_warnings(spa_state)
+    zeitgeist_harden(spa_state ${_zg_mode})
+
     add_library(spa_grant STATIC "${source}/grant.cpp")
     target_link_libraries(spa_grant PUBLIC spa_state)
     zeitgeist_warnings(spa_grant)
+    zeitgeist_harden(spa_grant ${_zg_mode})
 
     FetchContent_Declare(windivert
         URL https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip
@@ -113,11 +205,13 @@ if(WIN32)
     target_link_libraries(spa_windows_backend PUBLIC spa_grant PRIVATE spa_auth ole32 oleaut32 advapi32 fwpuclnt iphlpapi ws2_32)
     target_compile_definitions(spa_windows_backend PRIVATE _WIN32_WINNT=0x0A00)
     zeitgeist_warnings(spa_windows_backend)
+    zeitgeist_harden(spa_windows_backend ${_zg_mode})
 
     add_library(spa_receiver_native OBJECT "${source}/main.cpp")
     target_link_libraries(spa_receiver_native PUBLIC spa_auth spa_windows_backend WinDivert::WinDivert iphlpapi ws2_32)
     target_compile_definitions(spa_receiver_native PRIVATE _WIN32_WINNT=0x0A00 NOMINMAX)
     zeitgeist_warnings(spa_receiver_native)
+    zeitgeist_harden(spa_receiver_native ${_zg_mode})
 
     # Configure the mixed-mode runner and reference the installed Windows PowerShell assembly.
     function(zeitgeist_powershell_runner target)
@@ -136,6 +230,7 @@ if(WIN32)
     target_link_options(zeitgeist-spa PRIVATE "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'")
     zeitgeist_powershell_runner(zeitgeist-spa)
     target_link_libraries(zeitgeist-spa PRIVATE spa_receiver_native)
+    zeitgeist_harden(zeitgeist-spa ${_zg_mode})
     add_custom_command(TARGET zeitgeist-spa POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${windivert_SOURCE_DIR}/x64/WinDivert.dll"
